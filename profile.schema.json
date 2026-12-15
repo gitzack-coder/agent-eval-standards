@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tianshu.example.com/standards/profile.schema.json",
+  "title": "AutProfile",
+  "description": "外部 Agent 声明式接入配置契约（SPDX-License-Identifier: Apache-2.0）。权威实现：apps/core-service/src/modules/eval/agent-benchmark/interfaces/aut-profile.interface.ts。禁止隐式全局状态依赖：所有连接信息显式声明或指向环境变量键。",
+  "type": "object",
+  "required": ["id", "name", "protocol", "auth", "taskMapping", "enabled"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "pattern": "^[a-zA-Z0-9_.:-]+$",
+      "description": "profile 唯一 id"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "显示名称"
+    },
+    "protocol": {
+      "type": "string",
+      "enum": ["a2a", "mcp", "http", "cli", "sdk"],
+      "description": "接入协议"
+    },
+    "endpoint": {
+      "type": "string",
+      "format": "uri",
+      "description": "HTTP/A2A/MCP 端点；工厂侧会过安全出站校验（默认拒绝内网）"
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "CLI harness 可执行文件路径（须命中部署侧命令白名单）"
+    },
+    "argsTemplate": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "CLI 静态参数模板；{{input}} 在运行时替换为任务文本"
+    },
+    "agentId": {
+      "type": "string",
+      "description": "A2A 被测 Agent id（须已在 A2A 注册表登记）"
+    },
+    "billingUserIdEnvKey": {
+      "type": "string",
+      "description": "A2A 计费主体 userId 所在环境变量名；未配置即拒绝评测，不臆造主体"
+    },
+    "mcpTool": {
+      "type": "string",
+      "description": "MCP 工具名（默认 run_task）"
+    },
+    "model": {
+      "type": "string",
+      "description": "OpenAI 兼容模型名（缺省由部署侧配置提供）"
+    },
+    "sdkHandlerKey": {
+      "type": "string",
+      "description": "SDK 可信 handler key（须由宿主进程注入，未注入即不可用）"
+    },
+    "note": {
+      "type": "string",
+      "description": "声明式备注：如实写明验证状态，不冒充已跑通"
+    },
+    "auth": {
+      "type": "object",
+      "required": ["scheme"],
+      "additionalProperties": false,
+      "description": "认证配置；凭据本身不写进 profile，只声明 scheme 与环境变量键",
+      "properties": {
+        "scheme": {
+          "type": "string",
+          "enum": ["none", "bearer", "api_key", "oauth2"]
+        },
+        "envKey": {
+          "type": "string",
+          "description": "凭据所在环境变量名（bearer/api_key/oauth2 时给出）"
+        }
+      }
+    },
+    "taskMapping": {
+      "type": "object",
+      "required": ["inputTemplate"],
+      "additionalProperties": false,
+      "description": "任务文本与产物路径映射",
+      "properties": {
+        "inputTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "description": "输入模板，{{input}} 占位替换为任务文本"
+        },
+        "outputPath": {
+          "type": "string",
+          "description": "产物 JSON 内的取值路径（点号），用于从结构化输出中提取结果"
+        }
+      }
+    },
+    "traceHooks": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "轨迹采集点声明（工具调用/思考/产物）"
+    },
+    "timeoutMs": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "单步超时（毫秒），由编排层收敛到上限"
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "是否启用；未安装或未验证的 profile 必须为 false，不冒充可用"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/DimKey" },
+      "description": "能力声明；缺省视为不声明任何维度（不臆造能力）"
+    }
+  },
+  "$defs": {
+    "DimKey": {
+      "type": "string",
+      "enum": [
+        "codeEngineering",
+        "systemDesign",
+        "multiLanguage",
+        "dataAnalysis",
+        "documentation",
+        "multimodal",
+        "taskPlanning",
+        "memory",
+        "realtimeInfo",
+        "externalIntegration",
+        "browserAutomation",
+        "math",
+        "proactivity",
+        "domainKnowledge"
+      ],
+      "description": "14 维规范 key，见 14-dimensions.openspec.md"
+    }
+  }
+}

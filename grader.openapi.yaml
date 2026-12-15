@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: Apache-2.0
+openapi: 3.0.3
+info:
+  title: Agent Benchmark Grader Contract
+  version: "1.0.0-draft"
+  description: >-
+    判分器开放契约（外部轨）。本规范描述判分能力的 HTTP 形态，供第三方独立实现/接入；
+    天枢内部实现采用进程内 TypeScript IGrader（内部轨），两轨的分数口径必须一致：
+    输入 0-100 百分制，输出归一化到 0-10000 bp 由编排层聚合，14 维权重见 14-dimensions.openspec.md。
+    本契约不要求天枢仓库实现该 HTTP 服务。
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://grader.example.com/api/v1
+    description: 第三方实现示例地址（非天枢真实端点）
+paths:
+  /grade:
+    post:
+      operationId: grade
+      summary: 对单条执行轨迹按指定判分器判分
+      description: >-
+        对应内部 IGrader.grade(input)。防假数据硬闸：trace.metricsSource !== "runtime" 时
+        score 必须为 0 且原样标注来源，不得混入正式聚合；证据缺失/不可解析同样记 0 并给出 reason。
+      security:
+        - apiKey: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GradeInput"
+      responses:
+        "200":
+          description: 判分结果（无论通过与否都返回结构化结果，不用 HTTP 错误码表达分数低）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GradeResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: 二选一；实现方可只启用其中一种，未配置鉴权即视为不安全实现
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT 需含 sub（调用方）与 scope=benchmark:grade
+  responses:
+    BadRequest:
+      description: 请求体不符合 GradeInput schema（由实现方返回具体字段错误）
+    Unauthorized:
+      description: 缺少或无效凭据
+    TooManyRequests:
+      description: 超过实现方声明的限流阈值（阈值由实现方配置，规范不规定具体值）
+  schemas:
+    DimKey:
+      type: string
+      description: 14 维规范 key，取值见 14-dimensions.openspec.md
+      enum:
+        - codeEngineering
+        - systemDesign
+        - multiLanguage
+        - dataAnalysis
+        - documentation
+        - multimodal
+        - taskPlanning
+        - memory
+        - realtimeInfo
+        - externalIntegration
+        - browserAutomation
+        - math
+        - proactivity
+        - domainKnowledge
+    MetricsSource:
+      type: string
+      description: 证据来源三态；只有 runtime 可进入正式分
+      enum: [runtime, synthetic, none]
+    AutTrace:
+      type: object
+      description: 单步执行轨迹（证据载体，对应内部 AutTrace）
+      required: [sessionId, stepIndex, output, durationMs, evidenceRef, metricsSource]
+      properties:
+        sessionId:
+          type: string
+          description: 会话 id，用于证据关联与会话隔离
+        stepIndex:
+          type: integer
+          minimum: 0
+        output:
+          type: string
+          description: 归一化输出文本（判分器主要输入）
+        stdout:
+          type: string
+          description: 原始标准输出，结构化 grader 可从中解析证据
+        stderr:
+          type: string
+        artifacts:
+          type: object
+          additionalProperties:
+            type: string
+          description: 结构化产物映射（key → JSON 字符串），结构化 grader 据此判定
+        exitCode:
+          type: integer
+        durationMs:
+          type: integer
+          minimum: 0
+        evidenceRef:
+          type: string
+          description: 原始证据存储指针，报告可追溯到轨迹
+        metricsSource:
+          $ref: "#/components/schemas/MetricsSource"
+        isolation:
+          type: string
+          nullable: true
+          enum: [worker-thread, process, remote-container, null]
+          description: 隔离等级如实回传，禁止把进程级谎报为容器级
+    GradeInput:
+      type: object
+      required: [dim, taskId, expected, trace]
+      properties:
+        dim:
+          $ref: "#/components/schemas/DimKey"
+        taskId:
+          type: string
+          description: 任务标识，未给时实现方按步号兜底
+        expected:
+          type: string
+          description: 标准答案/期望（判分层可见，Agent 执行期不可见——后置真值注入）
+        trace:
+          $ref: "#/components/schemas/AutTrace"
+        rubric:
+          type: string
+          description: >-
+            判分规则 JSON 字符串（按 grader 类型解读）。本契约不规定 rubric 的具体 schema，
+            由 grader 实现方定义并在其文档中公开；未给时使用实现方默认规则。
+            agent-as-judge grader 支持三种形态：
+            ① atoms：原子化二元判断集；② pairwise：多标准位置交换比较；
+            ③ llm：{ models: string[], prompt?: string } 多评委打分（可选能力，
+            依赖模型密钥；未配/任一评委失败须 fail-closed 返回不可用，不得回退确定性分冒充 LLM 结论）。
+    GradeResult:
+      type: object
+      description: 判分结果（对应内部 GradeResult）
+      required: [dim, taskId, score, evidenceRef, metricsSource]
+      properties:
+        dim:
+          $ref: "#/components/schemas/DimKey"
+        taskId:
+          type: string
+        score:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: 0-100 百分制；编排层用 toBasisPoints() ×100 转 bp 后聚合
+        details:
+          nullable: true
+          description: 判分细节（命中项/实际值/阈值等），供报告展示与复核
+        evidenceRef:
+          type: string
+          description: 必须等于输入 trace.evidenceRef，保证证据链不断裂
+        metricsSource:
+          $ref: "#/components/schemas/MetricsSource"
+      example:
+        dim: math
+        taskId: math-1
+        score: 100
+        details: { expected: "4", actual: "4" }
+        evidenceRef: sandbox:s1:0:deadbeef
+        metricsSource: runtime
